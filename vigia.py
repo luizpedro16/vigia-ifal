@@ -23,6 +23,12 @@ BASE = {
 }
 
 
+def avisar(texto):
+    dados = urllib.parse.urlencode({"chat_id": os.environ["TG_CHAT"], "text": texto}).encode()
+    r = urllib.request.urlopen(f"https://api.telegram.org/bot{os.environ['TG_TOKEN']}/sendMessage", dados, timeout=30)
+    print("telegram", json.load(r).get("ok"))
+
+
 def nomes():
     req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0"})
     t = urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "ignore")
@@ -35,6 +41,9 @@ def nomes():
 
 atual = nomes()
 print(len(atual), "arquivos na pagina")
+if os.environ.get("TESTE") == "1":
+    avisar(f"🤖 Vigia IFAL (nuvem): teste ok. Estou olhando a COPEVE a cada 15 min ({len(atual)} arquivos, resultado ainda não saiu).")
+    sys.exit(0)
 if len(atual) < 5:
     print("pagina estranha, nada feito"); sys.exit(0)
 novos = [n for n in atual if n not in BASE]
@@ -45,7 +54,5 @@ if not res:
     sys.exit(0)
 texto = ("🤖 Vigia IFAL (nuvem): SAIU na COPEVE!\n" + "\n".join("• " + n for n in res)
          + "\n" + URL + "\nMe chama no Claude que eu calculo sua posição.")
-dados = urllib.parse.urlencode({"chat_id": os.environ["TG_CHAT"], "text": texto}).encode()
-r = urllib.request.urlopen(f"https://api.telegram.org/bot{os.environ['TG_TOKEN']}/sendMessage", dados, timeout=30)
-print("telegram", json.load(r).get("ok"))
+avisar(texto)
 open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a").write("achou=1\n")

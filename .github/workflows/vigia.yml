@@ -3,6 +3,10 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+    inputs:
+      teste:
+        description: mandar mensagem de teste
+        default: '0'
 permissions:
   actions: write
   contents: read
@@ -17,6 +21,7 @@ jobs:
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
+          TESTE: ${{ inputs.teste }}
       - if: steps.v.outputs.achou == '1'
         run: gh workflow disable vigia-ifal -R "$GITHUB_REPOSITORY"
         env:
