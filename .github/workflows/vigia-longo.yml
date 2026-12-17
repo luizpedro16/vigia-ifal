@@ -1,0 +1,41 @@
+name: vigia-longo
+# Corrente: cada rodada fica ~5h30 olhando a COPEVE a cada 10 min e, no fim, dispara a proxima.
+# Nao depende do agendamento (schedule) do GitHub. Para sozinha quando acha o resultado ou em 21/12.
+on:
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: vigia-longo
+  cancel-in-progress: false
+jobs:
+  olhar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: python3 vigia.py
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+          LOOP_MIN: "330"
+          INTERVALO: "600"
+      - name: desliga tudo se achou
+        if: steps.v.outputs.achou == '1'
+        run: |
+          gh workflow disable vigia-ifal -R "$GITHUB_REPOSITORY" || true
+          gh workflow disable vigia-longo -R "$GITHUB_REPOSITORY" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: dispara a proxima rodada
+        if: always() && steps.v.outputs.achou != '1'
+        run: |
+          if [ "$(date -u +%Y%m%d%H)" -lt 2026122103 ]; then
+            gh workflow run vigia-longo -R "$GITHUB_REPOSITORY"
+          else
+            echo "passou de 20/12, parando"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}

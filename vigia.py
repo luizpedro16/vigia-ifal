@@ -1,5 +1,5 @@
 """Olha a pagina do IFAL 2027 na COPEVE; se aparecer resultado novo, avisa no Telegram e desliga o workflow."""
-import html, os, re, sys, urllib.request, urllib.parse, json
+import html, os, re, sys, time, urllib.request, urllib.parse, json
 
 URL = "https://copeve.ufal.br/index.php?opcao=concurso&idConcurso=629"
 # arquivos que ja existiam em 17/12/2026
@@ -39,20 +39,39 @@ def nomes():
     return out
 
 
-atual = nomes()
-print(len(atual), "arquivos na pagina")
-if os.environ.get("TESTE") == "1":
-    avisar(f"🤖 Vigia IFAL (nuvem): teste ok. Estou olhando a COPEVE a cada 15 min ({len(atual)} arquivos, resultado ainda não saiu).")
-    sys.exit(0)
-if len(atual) < 5:
-    print("pagina estranha, nada feito"); sys.exit(0)
-novos = [n for n in atual if n not in BASE]
-print("novos:", novos)
-res = [n for n in novos if re.search(r"resultado|gabarito definitivo|classifica", n, re.I)
-       and not re.search(r"isen|atendimento", n, re.I)]
-if not res:
-    sys.exit(0)
-texto = ("🤖 Vigia IFAL (nuvem): SAIU na COPEVE!\n" + "\n".join("• " + n for n in res)
-         + "\n" + URL + "\nMe chama no Claude que eu calculo sua posição.")
-avisar(texto)
-open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a").write("achou=1\n")
+def checar():
+    """Devolve True se achou e avisou."""
+    try:
+        atual = nomes()
+    except Exception as e:
+        print("erro ao abrir a COPEVE:", type(e).__name__, flush=True)
+        return False
+    print(time.strftime("%H:%M"), len(atual), "arquivos na pagina", flush=True)
+    if len(atual) < 5:
+        print("pagina estranha, nada feito", flush=True)
+        return False
+    if os.environ.get("TESTE") == "1":
+        avisar(f"🤖 Vigia IFAL (nuvem): teste ok. Estou olhando a COPEVE ({len(atual)} arquivos, resultado ainda não saiu).")
+        return False
+    novos = [n for n in atual if n not in BASE]
+    print("novos:", novos, flush=True)
+    res = [n for n in novos if re.search(r"resultado|gabarito definitivo|classifica", n, re.I)
+           and not re.search(r"isen|atendimento", n, re.I)]
+    if not res:
+        return False
+    texto = ("🤖 Vigia IFAL (nuvem): SAIU na COPEVE!\n" + "\n".join("• " + n for n in res)
+             + "\n" + URL + "\nMe chama no Claude que eu calculo sua posição.")
+    avisar(texto)
+    open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a").write("achou=1\n")
+    return True
+
+
+# LOOP_MIN > 0: fica rodando e olhando a cada INTERVALO segundos (para a corrente que se reinicia sozinha)
+loop_min = float(os.environ.get("LOOP_MIN") or 0)
+fim = time.time() + loop_min * 60
+while True:
+    if checar():
+        break
+    if os.environ.get("TESTE") == "1" or time.time() + 60 > fim:
+        break
+    time.sleep(min(int(os.environ.get("INTERVALO") or 600), max(1, fim - time.time())))
