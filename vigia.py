@@ -1,77 +1,139 @@
-"""Olha a pagina do IFAL 2027 na COPEVE; se aparecer resultado novo, avisa no Telegram e desliga o workflow."""
-import html, os, re, sys, time, urllib.request, urllib.parse, json
+"""Vigia do IFAL 2027: avisa no Telegram tudo o que aparecer de novo sobre o resultado final, as chamadas
+e o exame novo por notas (2027.1.20). Guarda o que ja viu em estado.json (commitado pelo workflow)."""
+import html, json, os, re, time, unicodedata, urllib.parse, urllib.request
 
-URL = "https://copeve.ufal.br/index.php?opcao=concurso&idConcurso=629"
-# arquivos que ja existiam em 17/12/2026
-BASE = {
-    "Passo A Passo - Interposição De Recursos Contra Gabarito Preliminar Provas Objetivas",
-    "Passo A Passo Para Impressão Do Cartão De Inscrição - Local De Prova",
-    "Quantitativo De Inscritos E Concorrência",
-    "Edital N 44.2026 Abertura Do Exame De Seleção Ifal 2027 - Retificado Em 10.11.2026",
-    "Inscrições Homologadas - Retificada Em 20.11.2026",
-    "Passo A Passo Interposição De Recurso  - Taxa De Isenção Ifal 2027",
-    "Passo A Passo Envio De Requerimento Condição Especial Ifal 2027",
-    "Passo A Passo - Nome Social - Ifal 2027",
-    "Passo A Passo Para Inscrições - Ifal 2027",
-    "Atendimento Especial Para Provas Objetivas - Resultado Final",
-    "Passo A Passo - Interposição De Recurso Contra Resultado Preliminar - Solicitação De Atendimento Especial",
-    "Atendimento Especial Para Provas Objetivas - Resultado Preliminar",
-    "Resultado Final Dos Pedidos De Isenção Da Taxa De Inscrição",
-    "Resultado Preliminar Dos Pedidos De Isenção Da Taxa De Inscrição",
-    "Gabaritos Preliminares",
-    "Prova - Tipo 1", "Prova - Tipo 2", "Prova - Tipo 3", "Prova - Tipo 4",
-}
+ESTADO = "estado.json"
+COPEVE = "https://copeve.ufal.br/index.php?opcao=concurso&idConcurso=629"
+API = "https://exame-api.ifal.edu.br/api/selecoes/{sel}/documentos"
+BAIXAR = "https://exame-api.ifal.edu.br/api/selecoes/{sel}/documentos/{doc}/download"
+SELECOES = {"5642782": "Exame 2027.1.1 (o seu, Eletrônica)", "5738414": "Exame novo 2027.1.20 (por notas)"}
+NOTICIAS = {"Ifal Maceió": "https://www2.ifal.edu.br/campus/maceio/noticias",
+            "Ifal": "https://www2.ifal.edu.br/noticias"}
+# so avisa noticia que fale disso
+ASSUNTO = re.compile(r"chamada|convoca|matricula|exame de selecao|suplente|integrad|vagas remanescentes")
+FORA = re.compile(r"auxilio|bolsa|estagi|docente|servidor|pos-graduacao|especializacao|mestrado|eja|subsequente|superior|sisu")
+# arquivos da COPEVE que ja existiam antes do resultado final (se a pagina so voltar depois, o resto vira aviso)
+COPEVE_ANTIGOS = re.compile(r"passo a passo|quantitativo|edital|homologad|atendimento|isencao|gabarito|prova - tipo|"
+                            r"resultado das provas objetivas|antes do procedimento")
+
+
+def sem_acento(s):
+    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn").lower()
+
+
+def abrir(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    return urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "ignore")
+
+
+def fontes():
+    """Devolve {chave: (texto do aviso, link)} de tudo que esta publicado agora; fonte que falhar fica de fora."""
+    itens, falhas = {}, []
+    try:
+        t = abrir(COPEVE)
+        achados = {}
+        for m in re.finditer(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', t, re.S):
+            if "anexos" in m.group(1):
+                nome = html.unescape(re.sub("<[^>]+>", "", m.group(2))).strip()
+                achados["copeve|" + nome] = ("COPEVE: " + nome, COPEVE)
+        if len(achados) < 5:  # site em manutencao ou pagina quebrada
+            falhas.append("copeve fora do ar")
+        else:
+            itens.update(achados)
+    except Exception as e:
+        falhas.append("copeve " + type(e).__name__)
+    for sel, rotulo in SELECOES.items():
+        try:
+            for d in json.loads(abrir(API.format(sel=sel))):
+                if d.get("visivel") is False:
+                    continue
+                nome = re.sub(r"\s+", " ", d.get("nome") or "").strip()
+                itens[f"api {sel}|{d['id']}"] = (f"{rotulo}: {nome}", BAIXAR.format(sel=sel, doc=d["id"]))
+        except Exception as e:
+            falhas.append(f"api {sel} " + type(e).__name__)
+    for rotulo, url in NOTICIAS.items():
+        try:
+            t = abrir(url)
+            for m in re.finditer(r'<a[^>]+href="(https://www2\.ifal\.edu\.br/[^"#?]*noticias/[^"#?]+)"[^>]*>(.*?)</a>', t, re.S):
+                titulo = html.unescape(re.sub("<[^>]+>", "", m.group(2))).strip()
+                tt = sem_acento(titulo)
+                if len(titulo) > 15 and ASSUNTO.search(tt) and not FORA.search(tt):
+                    itens[f"noticias {rotulo}|" + m.group(1)] = (f"Notícia {rotulo}: {titulo}", m.group(1))
+        except Exception as e:
+            falhas.append("noticias " + type(e).__name__)
+    return itens, falhas
 
 
 def avisar(texto):
-    dados = urllib.parse.urlencode({"chat_id": os.environ["TG_CHAT"], "text": texto}).encode()
+    dados = urllib.parse.urlencode({"chat_id": os.environ["TG_CHAT"], "text": texto,
+                                    "disable_web_page_preview": "true"}).encode()
     r = urllib.request.urlopen(f"https://api.telegram.org/bot{os.environ['TG_TOKEN']}/sendMessage", dados, timeout=30)
-    print("telegram", json.load(r).get("ok"))
+    print("telegram", json.load(r).get("ok"), flush=True)
 
 
-def nomes():
-    req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0"})
-    t = urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "ignore")
-    out = {}
-    for m in re.finditer(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', t, re.S):
-        if "anexos" in m.group(1):
-            out[html.unescape(re.sub("<[^>]+>", "", m.group(2))).strip()] = m.group(1)
-    return out
-
-
-def checar():
-    """Devolve True se achou e avisou."""
+def ler_estado():
     try:
-        atual = nomes()
-    except Exception as e:
-        print("erro ao abrir a COPEVE:", type(e).__name__, flush=True)
-        return False
-    print(time.strftime("%H:%M"), len(atual), "arquivos na pagina", flush=True)
-    if len(atual) < 5:
-        print("pagina estranha, nada feito", flush=True)
-        return False
+        return set(json.load(open(ESTADO, encoding="utf-8"))["vistos"])
+    except FileNotFoundError:
+        return set()
+
+
+def gravar_estado(vistos):
+    json.dump({"vistos": sorted(vistos)}, open(ESTADO, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
+
+
+def fonte(chave):
+    return chave.split("|", 1)[0]
+
+
+def checar(vistos):
+    itens, falhas = fontes()
+    print(time.strftime("%d/%m %H:%M"), len(itens), "itens", "falhas:", falhas or "nenhuma", flush=True)
     if os.environ.get("TESTE") == "1":
-        avisar(f"🤖 Vigia IFAL (nuvem): teste ok. Estou olhando a COPEVE ({len(atual)} arquivos, resultado ainda não saiu).")
-        return False
-    novos = [n for n in atual if n not in BASE]
-    print("novos:", novos, flush=True)
-    res = [n for n in novos if re.search(r"resultado|gabarito definitivo|classifica", n, re.I)
-           and not re.search(r"isen|atendimento", n, re.I)]
-    if not res:
-        return False
-    texto = ("🤖 Vigia IFAL (nuvem): SAIU na COPEVE!\n" + "\n".join("• " + n for n in res)
-             + "\n" + URL + "\nMe chama no Claude que eu calculo sua posição.")
-    avisar(texto)
-    open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a").write("achou=1\n")
-    return True
+        avisar(f"🤖 Vigia IFAL (nuvem): teste ok. Olhando COPEVE, chamadas do 2027.1.1, exame 2027.1.20 "
+               f"e notícias do Ifal ({len(itens)} itens).")
+        return vistos, False
+    conhecidas = {fonte(k) for k in vistos}
+    novas_fontes = {fonte(k) for k in itens} - conhecidas
+    if novas_fontes:  # fonte vista pela primeira vez: so registra o que ja existe (sem avisar)
+        print("primeira vez vendo:", novas_fontes, flush=True)
+    novos, silenciosos = [], []
+    for k in itens:
+        if k in vistos:
+            continue
+        # noticia nunca e silenciosa (hoje nenhuma bate com o filtro); COPEVE so silencia o que ja existia
+        if fonte(k) in novas_fontes and not fonte(k).startswith("noticias") and \
+                not (fonte(k) == "copeve" and not COPEVE_ANTIGOS.search(sem_acento(k))):
+            silenciosos.append(k)
+        else:
+            novos.append(k)
+    vistos = vistos | set(silenciosos)
+    if not novos:
+        return vistos, bool(silenciosos)
+    # o mais importante primeiro: o que fala de Maceio
+    novos.sort(key=lambda k: "macei" not in sem_acento(itens[k][0]))
+    linhas = []
+    for k in novos[:15]:
+        texto, link = itens[k]
+        marca = "⭐ " if "macei" in sem_acento(texto) else "• "
+        linhas.append(f"{marca}{texto}\n{link}")
+    extra = f"\n(+{len(novos) - 15} outros)" if len(novos) > 15 else ""
+    avisar("🤖 Vigia IFAL: saiu coisa nova!\n\n" + "\n\n".join(linhas) + extra
+           + "\n\nMe chama no Claude que eu confiro sua posição.")
+    return vistos | set(novos), True
 
 
-# LOOP_MIN > 0: fica rodando e olhando a cada INTERVALO segundos (para a corrente que se reinicia sozinha)
+# LOOP_MIN > 0: fica olhando a cada INTERVALO segundos ate dar o tempo
 loop_min = float(os.environ.get("LOOP_MIN") or 0)
 fim = time.time() + loop_min * 60
+vistos = ler_estado()
 while True:
-    if checar():
-        break
+    vistos, mudou = checar(vistos)
+    if mudou:
+        gravar_estado(vistos)
+        if os.environ.get("GITHUB_ACTIONS"):
+            os.system('git add estado.json && git commit -q -m "Vigia: itens novos" '
+                      '&& (git push -q || (git pull -q --rebase && git push -q))')
     if os.environ.get("TESTE") == "1" or time.time() + 60 > fim:
         break
     time.sleep(min(int(os.environ.get("INTERVALO") or 600), max(1, fim - time.time())))

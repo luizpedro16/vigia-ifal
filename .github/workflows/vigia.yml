@@ -1,7 +1,9 @@
 name: vigia-ifal
+# Guardiao: de hora em hora confere se a corrente (vigia-longo) esta rodando; se caiu, religa.
+# Rodando a mao com teste=1, manda uma mensagem de teste no Telegram.
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       teste:
@@ -11,18 +13,22 @@ permissions:
   actions: write
   contents: read
 jobs:
-  olhar:
+  guardar:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - id: v
+      - if: inputs.teste == '1'
         run: python3 vigia.py
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
-          TESTE: ${{ inputs.teste }}
-      - if: steps.v.outputs.achou == '1'
-        run: gh workflow disable vigia-ifal -R "$GITHUB_REPOSITORY"
+          TESTE: "1"
+      - name: religa a corrente se caiu
+        run: |
+          if [ "$(date -u +%Y%m%d%H)" -ge 2027033103 ]; then echo "fim do prazo"; exit 0; fi
+          n=$(gh run list -R "$GITHUB_REPOSITORY" -w vigia-longo --json status -q '[.[] | select(.status=="in_progress" or .status=="queued" or .status=="pending" or .status=="waiting")] | length')
+          echo "rodadas ativas: $n"
+          if [ "$n" = "0" ]; then gh workflow run vigia-longo -R "$GITHUB_REPOSITORY"; echo religada; fi
         env:
           GH_TOKEN: ${{ github.token }}
