@@ -167,6 +167,7 @@
 "hf-asr",
 "hf-asr-pt",
 "hf-asr-pt|ARTPARK-IISc/SraVaani-1.5",
+"hf-asr-pt|FeanorLabs/Kirinki-110M",
 "hf-asr-pt|FermionResearch/Phonon-Nano",
 "hf-asr-pt|Parakeet-Inc/kanaria",
 "hf-asr-pt|SperoAI/odesa-1-pro",
@@ -321,6 +322,7 @@
 "hf-tts-pt|oddadmix/tiny-voca-neural-egyptian-code-switching",
 "hf-tts|Aratako/Irodori-TTS-v5-Small",
 "hf-tts|cloud0day3/spero-1",
+"hf-tts|gradium/phonon-4.5m-en-9voices",
 "hf-tts|herimor/voxtream3",
 "hf-tts|naklecha/caramel-2"
 ]
