@@ -1,0 +1,36 @@
+name: vigia-voz
+# Procura IA de voz local para o Harvey (Hugging Face e GitHub) a cada 6 horas e avisa no Telegram.
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      teste:
+        description: mandar mensagem de teste
+        default: '0'
+permissions:
+  contents: write
+concurrency:
+  group: vigia-voz
+  cancel-in-progress: false
+jobs:
+  procurar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 vigia_voz.py
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+          GH_TOKEN: ${{ github.token }}
+          TESTE: ${{ inputs.teste }}
+      - name: grava o que ja foi visto
+        run: |
+          git config user.name "vigia-ifal"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add estado_voz.json
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Vigia de voz: itens vistos"
+          for i in 1 2 3; do git pull -q --rebase && git push -q && exit 0; sleep 5; done
+          exit 1
