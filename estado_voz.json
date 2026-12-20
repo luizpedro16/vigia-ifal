@@ -97,6 +97,7 @@
 "gh-duplex|naklecha/caramel",
 "gh-duplex|native-bond-lab/Jev-Interaction",
 "gh-duplex|pegainfer-project/kern-omni",
+"gh-duplex|pic-jpn/duplex.cpp",
 "gh-duplex|wiringai/mod_earshot",
 "gh-duplex|xcc-zach/xtalk",
 "gh-duplex|yes999zc/home-mate",
@@ -324,6 +325,7 @@
 "hf-tts|cloud0day3/spero-1",
 "hf-tts|gradium/phonon-4.5m-en-9voices",
 "hf-tts|herimor/voxtream3",
+"hf-tts|kkcc-x/Alice-Live",
 "hf-tts|naklecha/caramel-2"
 ]
 }
