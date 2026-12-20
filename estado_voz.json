@@ -237,6 +237,7 @@
 "hf-duplex|RightNowAI/duplex-v0",
 "hf-duplex|Trelis/Duplex-text-1",
 "hf-duplex|Trelis/duplex-0",
+"hf-duplex|aradhye/duplex-qwen3-4b",
 "hf-duplex|codacus/Qwen3.6-35B-A3B-MicroTurn-Duplex-LoRA",
 "hf-s2s",
 "hf-s2s-busca",
