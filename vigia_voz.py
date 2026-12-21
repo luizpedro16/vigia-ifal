@@ -58,7 +58,7 @@ def hf(fonte, consulta, minimo, rotulo):
         if likes < minimo:
             continue
         lic = next((t.split(":", 1)[1] for t in tags if t.startswith("license:")), "não informada")
-        pt = "pt: sim (tag)" if "language=pt" in consulta or "pt" in tags or PT.search(m["id"]) else ("multilíngue (conferir pt)" if "multilingual" in tags else "pt: não indicado")
+        pt = "pt: sim (tag)" if "pt" in tags or PT.search(m["id"]) else ("multilíngue (conferir pt)" if "multilingual" in tags else "pt: não indicado")
         achados[f"{fonte}|{m['id']}"] = {
             "nota": likes, "texto": f"{m['id']} ({rotulo})\n   {likes} curtidas, criado {str(m.get('createdAt'))[:10]}, {pt}, licença {lic}, {gb(m)}",
             "link": "https://huggingface.co/" + m["id"], "pt": pt.startswith("pt: sim"),
@@ -113,7 +113,7 @@ def passa(v):
         if tags & SO_APPLE:
             return False, "formato só para Apple"
         idiomas = {t for t in tags if len(t) == 2 and t.isalpha() and t.islower()}
-        if "pt" in idiomas or v["pt_busca"]:
+        if "pt" in idiomas:  # a busca language=pt do Hugging Face traz modelo sem pt; vale so a tag do modelo
             return True, "português na lista de idiomas"
         if idiomas and "multilingual" not in tags:
             return False, "idiomas declarados sem português: " + ",".join(sorted(idiomas))
