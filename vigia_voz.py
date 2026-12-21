@@ -8,6 +8,9 @@ HF = "https://huggingface.co/api/models?"
 CAMPOS = "&".join("expand[]=" + c for c in ["likes", "downloads", "createdAt", "tags", "pipeline_tag", "safetensors"])
 DESCARTADOS = re.compile(r"personaplex|nemotron.*voice|moshi|unmute|minicpm-o|qwen3-omni|kokoro|fish.*s2|parakeet", re.I)
 PT = re.compile(r"\bpt\b|pt-br|pt_br|portugu|brazil|brasil", re.I)
+PT_TEXTO = re.compile(r"portugu|pt-br|pt_br|brazil|brasil", re.I)  # para README (".pt" de arquivo nao conta)
+NAO_COMERCIAL = re.compile(r"nc|research|non-commercial|noncommercial", re.I)
+SO_APPLE = {"coreml", "mlx", "ios"}
 
 # (fonte, consulta, minimo de curtidas/estrelas, rotulo)
 HF_BUSCAS = [
@@ -42,6 +45,8 @@ def gb(m):
     total = (m.get("safetensors") or {}).get("total")
     if not total:
         return "VRAM não informada"
+    if total < 1e9:
+        return f"{total / 1e6:.0f} M parâmetros, menos de 2 GB (estimativa)"
     return f"{total / 1e9:.1f} B parâmetros, ~{total * 2 / 1e9:.0f} GB em bf16 (estimativa)"
 
 
@@ -56,7 +61,8 @@ def hf(fonte, consulta, minimo, rotulo):
         pt = "pt: sim (tag)" if "language=pt" in consulta or "pt" in tags or PT.search(m["id"]) else ("multilíngue (conferir pt)" if "multilingual" in tags else "pt: não indicado")
         achados[f"{fonte}|{m['id']}"] = {
             "nota": likes, "texto": f"{m['id']} ({rotulo})\n   {likes} curtidas, criado {str(m.get('createdAt'))[:10]}, {pt}, licença {lic}, {gb(m)}",
-            "link": "https://huggingface.co/" + m["id"], "pt": pt.startswith("pt: sim")}
+            "link": "https://huggingface.co/" + m["id"], "pt": pt.startswith("pt: sim"),
+            "tipo": "hf", "id": m["id"], "tags": tags, "lic": lic, "pt_busca": "language=pt" in consulta, "fonte": fonte}
     return achados
 
 
@@ -75,9 +81,54 @@ def gh(fonte, consulta, minimo, rotulo):
         achados[f"{fonte}|{r['full_name']}"] = {
             "nota": r["stargazers_count"],
             "texto": f"{r['full_name']} ({rotulo})\n   {r['stargazers_count']} estrelas, criado {r['created_at'][:10]}, {pt}, licença {lic}\n   {desc}",
-            "link": r["html_url"], "pt": pt == "pt: citado"}
+            "link": r["html_url"], "pt": pt == "pt: citado",
+            "tipo": "gh", "id": r["full_name"], "desc": desc + " " + " ".join(r.get("topics") or []), "fonte": fonte}
     time.sleep(7)  # busca do GitHub: no maximo ~10 por minuto
     return achados
+
+
+def leia_me(v):
+    try:
+        if v["tipo"] == "hf":
+            url = f"https://huggingface.co/{v['id']}/raw/main/README.md"
+            return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "vigia-voz"}),
+                                          timeout=60).read().decode("utf-8", "ignore")[:40000]
+        cab = {"Accept": "application/vnd.github.raw+json"}
+        if os.environ.get("GH_TOKEN"):
+            cab["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+        req = urllib.request.Request(f"https://api.github.com/repos/{v['id']}/readme", headers={"User-Agent": "vigia-voz", **cab})
+        return urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "ignore")[:40000]
+    except Exception:
+        return ""
+
+
+def passa(v):
+    """Filtro rigido: so avisa o que cita portugues, ou full-duplex multilingue sem portugues negado.
+    Devolve (True/False, motivo)."""
+    duplex = v["fonte"] in ("hf-s2s", "hf-any", "hf-duplex", "hf-s2s-busca", "gh-duplex", "gh-s2s", "gh-realtime")
+    if v["tipo"] == "hf":
+        tags = set(v["tags"])
+        if NAO_COMERCIAL.search(v["lic"]):
+            return False, "licença não comercial"
+        if tags & SO_APPLE:
+            return False, "formato só para Apple"
+        idiomas = {t for t in tags if len(t) == 2 and t.isalpha() and t.islower()}
+        if "pt" in idiomas or v["pt_busca"]:
+            return True, "português na lista de idiomas"
+        if idiomas and "multilingual" not in tags:
+            return False, "idiomas declarados sem português: " + ",".join(sorted(idiomas))
+    else:
+        if PT_TEXTO.search(v["desc"]):
+            return True, "cita português na descrição"
+    texto = leia_me(v)
+    if re.search(r"non-?commercial|research[- ](only|license)", texto[:4000], re.I):
+        return False, "licença não comercial (no texto)"
+    if PT_TEXTO.search(texto):
+        return True, "cita português no texto"
+    if duplex and re.search(r"multilingual|multi-lingual|\b\d{2,3} languages", texto, re.I) and \
+            not re.search(r"english only|apple silicon only|macos only", texto, re.I):
+        return True, "full-duplex multilíngue (conferir português)"
+    return False, "não cita português"
 
 
 def avisar(texto):
@@ -109,14 +160,22 @@ def main():
             if k not in vistos and not any(nome == n.split("|", 1)[1] for n in novos):
                 novos[k] = v
             vistos.add(k)
-    print(time.strftime("%d/%m %H:%M"), len(novos), "novos; falhas:", falhas or "nenhuma", flush=True)
+    print(time.strftime("%d/%m %H:%M"), len(novos), "novos antes do filtro; falhas:", falhas or "nenhuma", flush=True)
+    filtrados = {}
+    for k, v in novos.items():
+        ok, motivo = passa(v)
+        print(("PASSA " if ok else "fora  ") + v["id"] + " | " + motivo, flush=True)
+        if ok:
+            v["motivo"] = motivo
+            filtrados[k] = v
+    novos = filtrados
     if novos:
         lista = sorted(novos.values(), key=lambda v: (not v["pt"], -v["nota"]))
         linhas = []
         for v in lista[:12]:
             marca = "⭐ " if v["pt"] else "• "
             aviso = "\n   (família já descartada antes, ver se a versão nova resolve)" if DESCARTADOS.search(v["texto"]) else ""
-            linhas.append(f"{marca}{v['texto']}{aviso}\n   {v['link']}")
+            linhas.append(f"{marca}{v['texto']}\n   Por que passou: {v['motivo']}{aviso}\n   {v['link']}")
         extra = f"\n(+{len(lista) - 12} outros)" if len(lista) > 12 else ""
         avisar("🎙️ Vigia de voz do Harvey: achei coisa nova\n⭐ = cita português\n\n" + "\n\n".join(linhas) + extra
                + "\n\nNão confirmado: latência e qualidade em pt-BR. Pede ao Claude para conferir antes de baixar.")
