@@ -58,6 +58,7 @@
 "gh-clone|snicolast/ComfyUI-IndexTTS2",
 "gh-clone|timoncool/dub-studio",
 "gh-clone|tronghieuit/v-tts",
+"gh-clone|vuisme/VieNeu-TTS-Rust",
 "gh-clone|wildminder/ComfyUI-VoxCPM",
 "gh-clone|wildminder/awesome-ai-voice",
 "gh-clone|ysharma3501/LuxTTS",
@@ -350,6 +351,7 @@
 "hf-tts|gradium/phonon-4.5m-en-9voices",
 "hf-tts|herimor/voxtream3",
 "hf-tts|kkcc-x/Alice-Live",
-"hf-tts|naklecha/caramel-2"
+"hf-tts|naklecha/caramel-2",
+"hf-tts|neuphonic/neutts-mini-1"
 ]
 }
