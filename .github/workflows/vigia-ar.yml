@@ -1,5 +1,6 @@
 name: vigia-ar
 # Olha o preco de ar-condicionado portatil 110V/127V a cada 2 horas e avisa no Telegram se cair 15% ou mais.
+# Se ficar 3 rodadas sem ler nada, avisa, tenta de novo 15 min depois e, se nao der, avisa e se desativa.
 on:
   schedule:
     - cron: "53 */2 * * *"
@@ -9,6 +10,7 @@ on:
         description: mandar mensagem de teste
         default: '0'
 permissions:
+  actions: write
   contents: write
 concurrency:
   group: vigia-ar
@@ -16,7 +18,7 @@ concurrency:
 jobs:
   olhar:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: python3 vigia_ar.py
@@ -24,6 +26,16 @@ jobs:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
           TESTE: ${{ inputs.teste }}
+      - name: se desativa quando parou (so depois de avisar)
+        if: always()
+        run: |
+          if grep -q '"parado": true' estado_ar.json; then
+            gh workflow disable vigia-ar.yml -R "$GITHUB_REPOSITORY" || exit 1
+            # ao religar, a contagem recomeca do zero
+            sed -i -e 's/"parado": true/"parado": false/' -e 's/"avisou": true/"avisou": false/' -e 's/"falhas": [0-9]*/"falhas": 0/' estado_ar.json
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: grava o que ja foi avisado
         if: always()
         run: |

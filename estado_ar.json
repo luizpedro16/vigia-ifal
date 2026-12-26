@@ -1,5 +1,6 @@
 {
  "avisos": {},
- "cego_avisado": false,
- "cego_desde": null
+ "avisou": false,
+ "falhas": 0,
+ "parado": false
 }

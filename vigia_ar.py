@@ -15,6 +15,9 @@ QUEDA = 0.15      # avisa a partir daqui
 ABSURDO = 0.50    # acima disso o aviso e de "confira"
 REPETE = 0.05     # repete antes de 24 h so se cair mais isto
 DIA = 24 * 3600
+FALHAS = 3        # rodadas seguidas sem ler nada (cerca de 6 h) ate avisar e desligar
+ESPERA = 15 * 60  # tempo entre o aviso e a ultima tentativa
+NOVO = {"avisos": {}, "falhas": 0, "avisou": False, "parado": False}
 
 # codigo na KaBuM, nome no aviso, trechos obrigatorios no titulo, referencia a vista (25-26/12/2026)
 MODELOS = [
@@ -87,13 +90,13 @@ def avisar(texto):
     print("telegram ok", flush=True)
 
 
-def rodar(estado, agora, baixar=baixar, avisar=avisar, pausa=2, salvar=lambda e: None):
-    """Uma rodada. Devolve quantos modelos foram lidos."""
+def olhar(estado, agora, baixar, avisar, pausa, salvar):
+    """Le todos os modelos e avisa as quedas. Devolve quantos foram lidos."""
     lidos = 0
     for codigo, nome, trechos, ref in MODELOS:
         try:
             preco = ler(baixar(codigo), codigo, trechos)
-        except (NaoLi, OSError) as e:
+        except Exception as e:
             print(f"NAO LI   {nome}: {type(e).__name__} {e}", flush=True)
             continue
         finally:
@@ -117,13 +120,33 @@ def rodar(estado, agora, baixar=baixar, avisar=avisar, pausa=2, salvar=lambda e:
                f"({reais(ref)})\nhttps://www.kabum.com.br/produto/{codigo}\nConfira vendedor e frete antes.")
         estado["avisos"][str(codigo)] = {"preco": preco, "quando": agora}
         salvar(estado)
-    if lidos:
-        estado["cego_desde"], estado["cego_avisado"] = None, False
-    else:
-        estado["cego_desde"] = estado["cego_desde"] or agora
-        if agora - estado["cego_desde"] >= DIA and not estado["cego_avisado"]:
-            avisar("Vigia do ar ficou cego: faz 24 h que não consigo ler nenhum preço. Só aviso isto uma vez.")
-            estado["cego_avisado"] = True
+    return lidos
+
+
+def rodar(estado, agora, baixar=baixar, avisar=avisar, pausa=2, salvar=lambda e: None, dormir=time.sleep):
+    """Uma rodada. Se nada for lido por FALHAS rodadas seguidas, avisa, espera, tenta de novo e, se nao der, para."""
+    def tentar(quando):
+        lidos = olhar(estado, quando, baixar, avisar, pausa, salvar)
+        if lidos:
+            if estado["avisou"]:
+                avisar("Vigia do ar: voltei a ler os preços, continuo ligado.")
+            estado.update(falhas=0, avisou=False, parado=False)
+        return lidos
+
+    lidos = tentar(agora)
+    if not lidos and not estado["parado"]:
+        estado["falhas"] += 1
+        salvar(estado)
+        if estado["falhas"] >= FALHAS:
+            if not estado["avisou"]:
+                avisar("Vigia do ar: a loja bloqueou a leitura ou saiu do ar. Em 15 minutos eu paro de funcionar.")
+                estado["avisou"] = True
+                salvar(estado)
+                dormir(ESPERA)
+                lidos = tentar(agora + ESPERA)
+            if not lidos:
+                avisar("Vigia do ar: tentei de novo e não consegui ler. Parei agora.")
+                estado["parado"] = True
     salvar(estado)
     return lidos
 
@@ -137,9 +160,9 @@ def gravar(estado):
 def main():
     try:
         with open(ESTADO, encoding="utf-8") as f:
-            estado = json.load(f)
+            estado = {**NOVO, **json.load(f)}
     except FileNotFoundError:
-        estado = {"avisos": {}, "cego_desde": None, "cego_avisado": False}
+        estado = dict(NOVO)
     lidos = rodar(estado, int(time.time()), salvar=gravar)
     print(f"lidos {lidos} de {len(MODELOS)}", flush=True)
     if os.environ.get("TESTE") == "1":
