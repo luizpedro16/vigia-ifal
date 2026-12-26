@@ -1,0 +1,37 @@
+name: vigia-ar
+# Olha o preco de ar-condicionado portatil 110V/127V a cada 2 horas e avisa no Telegram se cair 15% ou mais.
+on:
+  schedule:
+    - cron: "53 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      teste:
+        description: mandar mensagem de teste
+        default: '0'
+permissions:
+  contents: write
+concurrency:
+  group: vigia-ar
+  cancel-in-progress: false
+jobs:
+  olhar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 vigia_ar.py
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+          TESTE: ${{ inputs.teste }}
+      - name: grava o que ja foi avisado
+        if: always()
+        run: |
+          [ -f estado_ar.json ] || exit 0
+          git config user.name "vigia-ifal"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add estado_ar.json
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Vigia do ar: avisos"
+          for i in 1 2 3; do git pull -q --rebase && git push -q && exit 0; sleep 5; done
+          exit 1
